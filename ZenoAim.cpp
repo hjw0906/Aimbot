@@ -14,7 +14,6 @@
 #include <algorithm>
 #include <map>
 
-// 라이브러리 자동 링크 (빌드 에러 방지)
 #pragma comment(lib, "gdiplus.lib")
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "user32.lib")
@@ -117,38 +116,63 @@ void MoveMouse(float dx, float dy) {
 }
 static inline Color ToGdi(COLORREF c) { return Color(255, GetRValue(c), GetGValue(c), GetBValue(c)); }
 
-bool FindPattern(HANDLE hProc, uintptr_t start, size_t size, const char* pattern, size_t patLen, uintptr_t& out) {
-    std::vector<BYTE> buf(size);
-    SIZE_T read = 0;
-    if (!ReadProcessMemory(hProc, (LPCVOID)start, buf.data(), size, &read)) return false;
-    for (size_t i = 0; i <= read - patLen; ++i) {
-        bool found = true;
-        for (size_t j = 0; j < patLen; ++j) {
-            if (pattern[j] != '\x00' && buf[i + j] != (BYTE)pattern[j]) { found = false; break; }
+// ---------------- 강력해진 메모리 스캐너 (에러 방지) ----------------
+uintptr_t ScanModule(HANDLE hProc, uintptr_t base, size_t moduleSize, const char* pattern, size_t patLen) {
+    uintptr_t addr = base;
+    uintptr_t end = base + moduleSize;
+
+    while (addr < end) {
+        MEMORY_BASIC_INFORMATION mbi;
+        if (VirtualQueryEx(hProc, (LPCVOID)addr, &mbi, sizeof(mbi)) == 0) break;
+        
+        if (mbi.State == MEM_COMMIT && (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE))) {
+            std::vector<BYTE> region(mbi.RegionSize);
+            SIZE_T bytesRead = 0;
+            if (ReadProcessMemory(hProc, mbi.BaseAddress, region.data(), mbi.RegionSize, &bytesRead)) {
+                for (size_t i = 0; i <= bytesRead - patLen; ++i) {
+                    bool found = true;
+                    for (size_t j = 0; j < patLen; ++j) {
+                        if (pattern[j] != '\x3F' && region[i + j] != (BYTE)pattern[j]) { // \x3F is wildcard
+                            found = false; break;
+                        }
+                    }
+                    if (found) return (uintptr_t)mbi.BaseAddress + i;
+                }
+            }
         }
-        if (found) { out = start + i; return true; }
+        addr = (uintptr_t)mbi.BaseAddress + mbi.RegionSize;
     }
-    return false;
+    return 0;
 }
 
 void AutoResolveOffsets(HANDLE hProc, uintptr_t base, size_t moduleSize) {
-    uintptr_t found = 0;
     std::cout << "[Auto] Scanning Roblox Engine...\n";
-    const char* sig_visual = "\x48\x8B\x05\x00\x00\x00\x00\x48\x8B\x88";
-    if (FindPattern(hProc, base, moduleSize, sig_visual, 11, found)) {
-        int32_t rel = 0; ReadProcessMemory(hProc, (LPCVOID)(found + 3), &rel, 4, nullptr);
-        uintptr_t visualEngine = (found + 7 + rel);
+
+    // FakeDataModel (Mov rcx, [rip+off]; Test rcx, rcx)
+    const char* sig_datamodel = "\x48\x8B\x0D\x3F\x3F\x3F\x3F\x48\x85\xC9";
+    uintptr_t foundDM = ScanModule(hProc, base, moduleSize, sig_datamodel, 10);
+    if (foundDM) {
+        int32_t rel = 0; ReadProcessMemory(hProc, (LPCVOID)(foundDM + 3), &rel, 4, nullptr);
+        g_entityList = (foundDM + 7 + rel) - base;
+        std::cout << "  [+] FakeDataModel: 0x" << std::hex << g_entityList << std::dec << "\n";
+    } else {
+        std::cout << "  [-] FakeDataModel not found.\n";
+    }
+
+    // VisualEngine (Mov rax, [rip+off]; Mov rcx, [rax+off])
+    const char* sig_visual = "\x48\x8B\x05\x3F\x3F\x3F\x3F\x48\x8B\x88";
+    uintptr_t foundVE = ScanModule(hProc, base, moduleSize, sig_visual, 11);
+    if (foundVE) {
+        int32_t rel = 0; ReadProcessMemory(hProc, (LPCVOID)(foundVE + 3), &rel, 4, nullptr);
+        uintptr_t visualEngine = (foundVE + 7 + rel);
         g_viewMatrix = (visualEngine - base) + 0x4D0;
         std::cout << "  [+] VisualEngine: 0x" << std::hex << (visualEngine - base) << std::dec << "\n";
-    }
-    const char* sig_datamodel = "\x48\x8B\x0D\x00\x00\x00\x00\x48\x85\xC9";
-    if (FindPattern(hProc, base, moduleSize, sig_datamodel, 10, found)) {
-        int32_t rel = 0; ReadProcessMemory(hProc, (LPCVOID)(found + 3), &rel, 4, nullptr);
-        g_entityList = (found + 7 + rel) - base;
-        std::cout << "  [+] FakeDataModel: 0x" << std::hex << g_entityList << std::dec << "\n";
+    } else {
+        std::cout << "  [-] VisualEngine not found.\n";
     }
 }
 
+// ---------------- 나머지 렌더링/로직 ----------------
 LRESULT CALLBACK OverlayProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_DESTROY) { PostQuitMessage(0); return 0; } return DefWindowProcW(h, m, w, l);
 }
@@ -454,8 +478,6 @@ HWND CreateMenuWindow() {
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     AllocConsole(); FILE* f; freopen_s(&f, "CONOUT$", "w", stdout); SetConsoleOutputCP(CP_UTF8);
-    
-    // 콘솔 창 제목 변경
     SetConsoleTitleW(L"ZenoAim - Debug Console");
     std::cout << "[Zeno] Integrated Edition\n";
 
@@ -476,17 +498,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     HANDLE hProc = OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, FALSE, pid);
     if (!hProc) {
         std::cout << "[-] OpenProcess failed! Error: " << GetLastError() << "\n";
-        std::cout << "[-] MUST RUN AS ADMINISTRATOR! (Right-click -> Run as Administrator)\n";
-        system("pause");
-        return 1;
+        std::cout << "[-] MUST RUN AS ADMINISTRATOR!\n";
+        system("pause"); return 1;
     }
 
     if (hProc) { AutoResolveOffsets(hProc, base, modSize); CloseHandle(hProc); }
 
     if (!g_viewMatrix || !g_entityList) {
         std::cout << "[-] Auto-scan failed. (Pattern not found or Roblox updated)\n"; 
-        system("pause");
-        return 1;
+        system("pause"); return 1;
     }
 
     g_screenW = GetSystemMetrics(SM_CXSCREEN);

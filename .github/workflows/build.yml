@@ -1,0 +1,38 @@
+name: Build ZenoAim
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Compile
+        shell: cmd
+        run: |
+          cl /std:c++20 /O2 /EHsc /DUNICODE /D_UNICODE ZenoAim.cpp ^
+             user32.lib gdi32.lib gdiplus.lib comctl32.lib ^
+             /link /SUBSYSTEM:WINDOWS /ENTRY:wWinMainCRTStartup
+
+      - name: Upload to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: "Latest Build"
+          draft: false
+          prerelease: true
+          files: ZenoAim.exe
+          generate_release_notes: false

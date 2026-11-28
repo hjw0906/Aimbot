@@ -454,6 +454,9 @@ HWND CreateMenuWindow() {
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     AllocConsole(); FILE* f; freopen_s(&f, "CONOUT$", "w", stdout); SetConsoleOutputCP(CP_UTF8);
+    
+    // 콘솔 창 제목 변경
+    SetConsoleTitleW(L"ZenoAim - Debug Console");
     std::cout << "[Zeno] Integrated Edition\n";
 
     INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_BAR_CLASSES | ICC_STANDARD_CLASSES };
@@ -465,15 +468,25 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         std::this_thread::sleep_for(std::chrono::seconds(1));
     }
 
+    std::cout << "[Zeno] Found Roblox! PID=" << pid << "\n";
     size_t modSize = 0;
     uintptr_t base = GetModuleBase(pid, L"RobloxPlayerBeta.exe", modSize);
-    std::cout << "[Zeno] PID=" << pid << " base=0x" << std::hex << base << std::dec << "\n";
+    std::cout << "[Zeno] base=0x" << std::hex << base << std::dec << "\n";
 
     HANDLE hProc = OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, FALSE, pid);
+    if (!hProc) {
+        std::cout << "[-] OpenProcess failed! Error: " << GetLastError() << "\n";
+        std::cout << "[-] MUST RUN AS ADMINISTRATOR! (Right-click -> Run as Administrator)\n";
+        system("pause");
+        return 1;
+    }
+
     if (hProc) { AutoResolveOffsets(hProc, base, modSize); CloseHandle(hProc); }
 
     if (!g_viewMatrix || !g_entityList) {
-        std::cout << "[-] Auto-scan failed.\n"; return 1;
+        std::cout << "[-] Auto-scan failed. (Pattern not found or Roblox updated)\n"; 
+        system("pause");
+        return 1;
     }
 
     g_screenW = GetSystemMetrics(SM_CXSCREEN);
@@ -482,6 +495,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     g_overlay = CreateOverlay();
     g_menu = CreateMenuWindow();
     SyncControlsFromSettings(g_menu);
+
+    std::cout << "[Zeno] Overlay created. Menu is visible.\n";
+    std::cout << "[Zeno] Press INSERT to toggle menu. Press END to quit.\n";
 
     std::thread tRender(RenderThread);
     std::thread tLogic(LogicThread, pid, base);
@@ -493,5 +509,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     g_running = false;
     tRender.join(); tLogic.join();
     if (g_overlay) DestroyWindow(g_overlay); if (g_menu) DestroyWindow(g_menu);
+    
+    std::cout << "[Zeno] Exited.\n";
+    system("pause");
     return 0;
 }

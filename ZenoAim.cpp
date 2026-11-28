@@ -1,6 +1,4 @@
-// ZenoAim.cpp — Full Integrated Edition (READ-ONLY)
-// Engine-based auto-offset scan + GUI + ESP + Aimbot
-
+// ZenoAim.cpp — Final Build (READ-ONLY)
 #define NOMINMAX
 #include <windows.h>
 #include <commctrl.h>
@@ -16,16 +14,15 @@
 #include <algorithm>
 #include <map>
 
+// 라이브러리 자동 링크 (빌드 에러 방지)
 #pragma comment(lib, "gdiplus.lib")
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
+#pragma comment(lib, "comdlg32.lib")
 
 using namespace Gdiplus;
 
-// =========================================================================
-// 로블록스 엔진 오프셋
-// =========================================================================
 uintptr_t g_viewMatrix  = 0;
 uintptr_t g_entityList  = 0;
 uintptr_t g_localPlayer = 0;
@@ -82,7 +79,6 @@ struct EspEntity {
 std::mutex g_espMutex;
 std::vector<EspEntity> g_espList;
 
-// ---------------- Utils ----------------
 DWORD GetProcessId(const wchar_t* name) {
     DWORD pid = 0; HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return 0;
@@ -121,7 +117,6 @@ void MoveMouse(float dx, float dy) {
 }
 static inline Color ToGdi(COLORREF c) { return Color(255, GetRValue(c), GetGValue(c), GetBValue(c)); }
 
-// ---------------- Engine Auto-Scan ----------------
 bool FindPattern(HANDLE hProc, uintptr_t start, size_t size, const char* pattern, size_t patLen, uintptr_t& out) {
     std::vector<BYTE> buf(size);
     SIZE_T read = 0;
@@ -154,7 +149,6 @@ void AutoResolveOffsets(HANDLE hProc, uintptr_t base, size_t moduleSize) {
     }
 }
 
-// ---------------- Overlay & ESP ----------------
 LRESULT CALLBACK OverlayProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_DESTROY) { PostQuitMessage(0); return 0; } return DefWindowProcW(h, m, w, l);
 }
@@ -214,7 +208,6 @@ void RenderThread() {
     DeleteDC(memDC); ReleaseDC(nullptr, screenDC); GdiplusShutdown(token);
 }
 
-// ---------------- Logic Thread ----------------
 static int KeyPressedEdge(int vk) {
     static std::map<int, bool> prev;
     bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
@@ -296,7 +289,6 @@ void LogicThread(DWORD pid, uintptr_t base) {
     CloseHandle(proc);
 }
 
-// ---------------- GUI ----------------
 enum : int {
     ID_CHK_AIM = 100, ID_CHK_ESP, ID_CHK_TRACER, ID_CHK_DIST, ID_CHK_TEAMCOL, ID_CHK_SHOWTEAM,
     ID_CHK_LOWHP, ID_CHK_FOV, ID_CHK_SKEL, ID_CHK_HP, ID_CHK_NAME, ID_CHK_WPN,

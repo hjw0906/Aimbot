@@ -1,8 +1,7 @@
 // ZenoAim.cpp — Full Integrated Edition (READ-ONLY)
 // Engine-based auto-offset scan + GUI + ESP + Aimbot
 
-#define UNICODE
-#define _UNICODE
+#define NOMINMAX
 #include <windows.h>
 #include <commctrl.h>
 #include <tlhelp32.h>
@@ -25,10 +24,10 @@
 using namespace Gdiplus;
 
 // =========================================================================
-// 로블록스 엔진 오프셋 (패치 시 조정 필요할 수 있음)
+// 로블록스 엔진 오프셋
 // =========================================================================
-uintptr_t g_viewMatrix  = 0; // VisualEngine + 0x4D0
-uintptr_t g_entityList  = 0; // FakeDataModel
+uintptr_t g_viewMatrix  = 0;
+uintptr_t g_entityList  = 0;
 uintptr_t g_localPlayer = 0;
 uintptr_t g_headBone    = 0x150;
 uintptr_t g_rootBone    = 0x150;
@@ -156,8 +155,8 @@ void AutoResolveOffsets(HANDLE hProc, uintptr_t base, size_t moduleSize) {
 }
 
 // ---------------- Overlay & ESP ----------------
-LRESULT CALLBACK OverlayProc(HWND h, UINT m, WPARAM w, LPVOID l) {
-    if (m == WM_DESTROY) { PostQuitMessage(0); return 0; } return DefWindowProcW(h, m, w, (LPARAM)l);
+LRESULT CALLBACK OverlayProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_DESTROY) { PostQuitMessage(0); return 0; } return DefWindowProcW(h, m, w, l);
 }
 HWND CreateOverlay() {
     WNDCLASSEXW wc{ sizeof(wc) }; wc.lpfnWndProc = OverlayProc; wc.hInstance = GetModuleHandle(nullptr);
@@ -255,7 +254,7 @@ void LogicThread(DWORD pid, uintptr_t base) {
         std::vector<EspEntity> list; list.reserve(32); EspEntity best{}; float bestScore = 1e9f; bool hasBest = false;
         Matrix4x4 vm = ReadMem<Matrix4x4>(proc, base + g_viewMatrix);
 
-        int count = (childrenEnd - childrenStart) / sizeof(uintptr_t);
+        int count = (int)((childrenEnd - childrenStart) / sizeof(uintptr_t));
         if (count > 150) count = 150;
 
         for (int i = 0; i < count; ++i) {

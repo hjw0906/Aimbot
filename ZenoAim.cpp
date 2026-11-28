@@ -116,7 +116,6 @@ void MoveMouse(float dx, float dy) {
 }
 static inline Color ToGdi(COLORREF c) { return Color(255, GetRValue(c), GetGValue(c), GetBValue(c)); }
 
-// ---------------- 강력해진 메모리 스캐너 (에러 방지) ----------------
 uintptr_t ScanModule(HANDLE hProc, uintptr_t base, size_t moduleSize, const char* pattern, size_t patLen) {
     uintptr_t addr = base;
     uintptr_t end = base + moduleSize;
@@ -132,7 +131,7 @@ uintptr_t ScanModule(HANDLE hProc, uintptr_t base, size_t moduleSize, const char
                 for (size_t i = 0; i <= bytesRead - patLen; ++i) {
                     bool found = true;
                     for (size_t j = 0; j < patLen; ++j) {
-                        if (pattern[j] != '\x3F' && region[i + j] != (BYTE)pattern[j]) { // \x3F is wildcard
+                        if (pattern[j] != '\x3F' && region[i + j] != (BYTE)pattern[j]) {
                             found = false; break;
                         }
                     }
@@ -148,7 +147,7 @@ uintptr_t ScanModule(HANDLE hProc, uintptr_t base, size_t moduleSize, const char
 void AutoResolveOffsets(HANDLE hProc, uintptr_t base, size_t moduleSize) {
     std::cout << "[Auto] Scanning Roblox Engine...\n";
 
-    // FakeDataModel (Mov rcx, [rip+off]; Test rcx, rcx)
+    // 1. FakeDataModel
     const char* sig_datamodel = "\x48\x8B\x0D\x3F\x3F\x3F\x3F\x48\x85\xC9";
     uintptr_t foundDM = ScanModule(hProc, base, moduleSize, sig_datamodel, 10);
     if (foundDM) {
@@ -159,20 +158,42 @@ void AutoResolveOffsets(HANDLE hProc, uintptr_t base, size_t moduleSize) {
         std::cout << "  [-] FakeDataModel not found.\n";
     }
 
-    // VisualEngine (Mov rax, [rip+off]; Mov rcx, [rax+off])
-    const char* sig_visual = "\x48\x8B\x05\x3F\x3F\x3F\x3F\x48\x8B\x88";
-    uintptr_t foundVE = ScanModule(hProc, base, moduleSize, sig_visual, 11);
+    // 2. VisualEngine (시도할 패턴 3개)
+    uintptr_t foundVE = 0;
+    
+    // 패턴 1: 48 8B 05 ? ? ? ? 48 8B 88
+    const char* sig_ve1 = "\x48\x8B\x05\x3F\x3F\x3F\x3F\x48\x8B\x88";
+    foundVE = ScanModule(hProc, base, moduleSize, sig_ve1, 11);
+    
+    // 패턴 2: 48 8D 35 ? ? ? ? 48 8B 0E 48 85 C9
+    if (!foundVE) {
+        const char* sig_ve2 = "\x48\x8D\x35\x3F\x3F\x3F\x3F\x48\x8B\x0E";
+        foundVE = ScanModule(hProc, base, moduleSize, sig_ve2, 11);
+        if (foundVE) {
+            // rel 오프셋이 3이 아님 (RIP 상대 주소 계산이 다름)
+            int32_t rel = 0; ReadProcessMemory(hProc, (LPCVOID)(foundVE + 3), &rel, 4, nullptr);
+            foundVE = (foundVE + 7 + rel);
+        }
+    }
+
+    // 패턴 3: 48 8B 0D ? ? ? ? 48 8B 01 FF 90
+    if (!foundVE) {
+        const char* sig_ve3 = "\x48\x8B\x0D\x3F\x3F\x3F\x3F\x48\x8B\x01";
+        uintptr_t temp = ScanModule(hProc, base, moduleSize, sig_ve3, 10);
+        if (temp) {
+            int32_t rel = 0; ReadProcessMemory(hProc, (LPCVOID)(temp + 3), &rel, 4, nullptr);
+            foundVE = (temp + 7 + rel);
+        }
+    }
+
     if (foundVE) {
-        int32_t rel = 0; ReadProcessMemory(hProc, (LPCVOID)(foundVE + 3), &rel, 4, nullptr);
-        uintptr_t visualEngine = (foundVE + 7 + rel);
-        g_viewMatrix = (visualEngine - base) + 0x4D0;
-        std::cout << "  [+] VisualEngine: 0x" << std::hex << (visualEngine - base) << std::dec << "\n";
+        g_viewMatrix = (foundVE - base) + 0x4D0;
+        std::cout << "  [+] VisualEngine: 0x" << std::hex << (foundVE - base) << std::dec << "\n";
     } else {
-        std::cout << "  [-] VisualEngine not found.\n";
+        std::cout << "  [-] VisualEngine not found. (ESP will not render)\n";
     }
 }
 
-// ---------------- 나머지 렌더링/로직 ----------------
 LRESULT CALLBACK OverlayProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_DESTROY) { PostQuitMessage(0); return 0; } return DefWindowProcW(h, m, w, l);
 }
@@ -504,9 +525,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
     if (hProc) { AutoResolveOffsets(hProc, base, modSize); CloseHandle(hProc); }
 
-    if (!g_viewMatrix || !g_entityList) {
-        std::cout << "[-] Auto-scan failed. (Pattern not found or Roblox updated)\n"; 
+    // VisualEngine을 못 찾아도 프로그램이 죽지 않게 수정
+    if (!g_entityList) {
+        std::cout << "[-] Critical failure: FakeDataModel not found.\n"; 
         system("pause"); return 1;
+    }
+    
+    if (!g_viewMatrix) {
+        std::cout << "[!] Warning: VisualEngine not found. ESP will not render.\n";
+        std::cout << "[!] Opening menu anyway...\n";
     }
 
     g_screenW = GetSystemMetrics(SM_CXSCREEN);
